@@ -1,0 +1,1698 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>AGV QR Positioning</title>
+
+  <!-- jsQR 1.4.0 -->
+  <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+  <!-- Firebase compat SDK v9 -->
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+
+  <style>
+    /* ===== RESET & ROOT ===== */
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    :root {
+      --bg:     #0d0f14;
+      --card:   #141720;
+      --border: #252a37;
+      --text:   #e2e2e2;
+      --dim:    #888;
+      --green:  #3ddc84;
+      --blue:   #90cdf4;
+      --red:    #e05555;
+      --yellow: #f5c842;
+    }
+
+    html, body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, sans-serif;
+      min-height: 100%;
+      overflow-x: hidden;
+    }
+
+    /* ===== SCREENS ===== */
+    .screen { display: none; }
+    .screen.active { display: block; }
+    .screen-flex { display: none; }
+    .screen-flex.active { display: flex; }
+
+    /* ===== SHARED COMPONENTS ===== */
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 20px;
+      margin-bottom: 16px;
+    }
+    .card-title {
+      font-size: 11px;
+      color: var(--dim);
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      margin-bottom: 10px;
+    }
+
+    label { display: block; font-size: 13px; color: var(--dim); margin-bottom: 6px; }
+
+    input[type="text"] {
+      width: 100%;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      font-size: 16px;   /* ≥16 px — prevents iOS auto-zoom */
+      padding: 12px 14px;
+      outline: none;
+      margin-bottom: 12px;
+      -webkit-appearance: none;
+    }
+    input[type="text"]:focus { border-color: var(--green); }
+
+    .btn {
+      display: block;
+      width: 100%;
+      background: var(--green);
+      color: #0d0f14;
+      border: none;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      padding: 14px;
+      min-height: 48px;
+      cursor: pointer;
+      text-align: center;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity 0.15s;
+    }
+    .btn:active { opacity: 0.75; }
+    .btn.sec  { background: transparent; color: var(--green); border: 1.5px solid var(--green); }
+    .btn.blue { background: var(--blue);  color: #0d0f14; }
+    .btn.red  { background: var(--red);   color: #fff; }
+    .btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+    /* Toggle */
+    .toggle-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; }
+    .toggle-row > label { flex: 1; font-size: 15px; color: var(--text); margin: 0; }
+    .toggle { position: relative; width: 50px; height: 28px; flex-shrink: 0; }
+    .toggle input { opacity: 0; width: 0; height: 0; }
+    .toggle-slider {
+      position: absolute; inset: 0;
+      background: var(--border); border-radius: 28px; cursor: pointer;
+      transition: background 0.15s;
+    }
+    .toggle-slider::before {
+      content: ''; position: absolute; left: 3px; top: 3px;
+      width: 22px; height: 22px; background: #fff; border-radius: 50%;
+      transition: transform 0.15s;
+    }
+    .toggle input:checked + .toggle-slider { background: var(--green); }
+    .toggle input:checked + .toggle-slider::before { transform: translateX(22px); }
+
+    /* Connection badge */
+    .conn-dot {
+      width: 10px; height: 10px; border-radius: 50%;
+      background: var(--red); flex-shrink: 0;
+    }
+    .conn-dot.online { background: var(--green); }
+
+    /* QR badge row */
+    .qr-badges { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+    .qr-badge {
+      background: var(--border); color: var(--dim);
+      border-radius: 6px; padding: 5px 10px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.5px;
+    }
+    .qr-badge.ok { background: var(--green); color: #0d0f14; }
+
+    /* Readout grid */
+    .readout-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .readout-cell { background: var(--card); border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+    .readout-cell .rl { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.5px; }
+    .readout-cell .rv { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; margin-top: 2px; }
+    .rv.d-ok   { color: var(--green); }
+    .rv.d-warn { color: var(--yellow); }
+    .rv.d-bad  { color: var(--red); }
+
+    /* Toast */
+    #toast {
+      position: fixed; bottom: 80px; left: 50%;
+      transform: translateX(-50%) translateY(20px);
+      background: var(--card); border: 1px solid var(--border);
+      color: var(--text); padding: 12px 20px; border-radius: 10px;
+      font-size: 14px; opacity: 0; white-space: nowrap;
+      transition: opacity 0.15s, transform 0.15s;
+      pointer-events: none; z-index: 300;
+    }
+    #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+    /* Offline banner */
+    #offline-bar {
+      display: none; background: var(--red); color: #fff;
+      text-align: center; padding: 6px; font-size: 13px; font-weight: 700;
+      position: sticky; top: 0; z-index: 50;
+    }
+    #offline-bar.vis { display: block; }
+
+    /* ===== LANDING ===== */
+    #scr-landing { max-width: 480px; margin: 0 auto; padding: 32px 20px; }
+    .logo { text-align: center; margin-bottom: 32px; }
+    .logo h1 { font-size: 24px; font-weight: 900; color: var(--green); letter-spacing: 2px; }
+    .logo p  { color: var(--dim); font-size: 13px; margin-top: 6px; }
+
+    .code-display {
+      background: var(--bg); border: 2px solid var(--green);
+      border-radius: 10px; text-align: center; padding: 16px; margin-top: 12px; cursor: pointer;
+    }
+    .code-display .big-code {
+      font-size: 44px; font-weight: 900; letter-spacing: 10px;
+      color: var(--green); font-variant-numeric: tabular-nums;
+    }
+    .code-display p { font-size: 12px; color: var(--dim); margin-top: 6px; }
+
+    /* ===== OPERATOR ===== */
+    #scr-operator {
+      flex-direction: column;
+      height: 100dvh; height: -webkit-fill-available;
+      max-width: 480px; margin: 0 auto;
+    }
+
+    .op-header {
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 10px 16px; display: flex; align-items: center; gap: 10px; flex-shrink: 0;
+    }
+    .session-pill {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 6px; padding: 4px 10px;
+      font-size: 18px; font-weight: 900; color: var(--green); letter-spacing: 3px;
+    }
+    .op-name-label { flex: 1; font-size: 13px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+    /* Camera */
+    .cam-wrap { position: relative; background: #000; flex-shrink: 0; aspect-ratio: 16/9; overflow: hidden; }
+    #video { width: 100%; height: 100%; object-fit: cover; }
+    #canvas-overlay { position: absolute; inset: 0; pointer-events: none; }
+    .cam-overlay {
+      position: absolute; inset: 0; background: rgba(0,0,0,0.85);
+      display: flex; flex-direction: column; align-items: center;
+      justify-content: center; gap: 14px; text-align: center; padding: 20px;
+    }
+    .cam-overlay p { font-size: 14px; color: var(--dim); max-width: 260px; }
+
+    /* File upload fallback */
+    #upload-area {
+      display: none; margin: 0 16px 12px;
+      background: var(--card); border: 2px dashed var(--border);
+      border-radius: 10px; padding: 16px; text-align: center;
+    }
+    #upload-area.vis { display: block; }
+    #upload-input { display: none; }
+    .upload-label {
+      display: inline-block; background: var(--blue); color: #0d0f14;
+      border-radius: 8px; padding: 10px 20px; font-weight: 700; font-size: 14px;
+      cursor: pointer; min-height: 48px; line-height: 28px;
+    }
+
+    /* Scrollable op body */
+    .op-body { flex: 1; overflow-y: auto; padding: 12px 16px; -webkit-overflow-scrolling: touch; }
+
+    /* Main capture button */
+    #btn-capture {
+      display: block; width: 100%;
+      background: var(--green); color: #0d0f14;
+      border: none; border-radius: 14px;
+      font-size: 18px; font-weight: 900;
+      padding: 20px; min-height: 64px;
+      cursor: pointer; text-align: center; letter-spacing: 1px;
+      -webkit-tap-highlight-color: transparent;
+      transition: opacity 0.15s;
+      margin-bottom: 12px;
+    }
+    #btn-capture:active { opacity: 0.75; }
+    #btn-capture:disabled { opacity: 0.38; cursor: not-allowed; }
+
+    .sec-title { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 8px; }
+    .action-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+    .action-row .btn { font-size: 13px; padding: 12px 8px; }
+
+    /* Mini list */
+    .mini-list { background: var(--card); border: 1px solid var(--border); border-radius: 8px; overflow: hidden; margin-bottom: 12px; }
+    .mini-list-head { padding: 8px 12px; font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 0.5px; border-bottom: 1px solid var(--border); }
+    .mini-row { padding: 8px 12px; font-size: 12px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; }
+    .mini-row:last-child { border-bottom: none; }
+
+    /* ===== VIEWER ===== */
+    #scr-viewer { flex-direction: column; min-height: 100vh; }
+
+    .viewer-header {
+      background: var(--card); border-bottom: 1px solid var(--border);
+      padding: 12px 20px; display: flex; align-items: center; gap: 12px;
+      flex-shrink: 0;
+    }
+    .viewer-header h1 { font-size: 18px; font-weight: 900; flex: 1; }
+
+    .viewer-body { flex: 1; display: grid; grid-template-columns: 1fr 300px; }
+    @media (max-width: 768px) { .viewer-body { grid-template-columns: 1fr; } }
+
+    .viewer-main { padding: 16px; overflow-x: auto; }
+    .viewer-sidebar { border-left: 1px solid var(--border); padding: 16px; background: var(--card); overflow-y: auto; }
+
+    /* ===== MAP CANVAS ===== */
+    .map-wrap {
+      background: var(--bg); border: 1px solid var(--border);
+      border-radius: 10px; margin-bottom: 16px; overflow: hidden; position: relative;
+    }
+    .map-wrap canvas { display: block; width: 100%; cursor: crosshair; }
+    .map-legend {
+      display: flex; flex-wrap: wrap; gap: 10px;
+      padding: 8px 12px; border-top: 1px solid var(--border); font-size: 11px; color: var(--dim);
+    }
+    .map-legend span { display: flex; align-items: center; gap: 5px; }
+    .map-legend i { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; display: inline-block; }
+
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th {
+      background: var(--bg); padding: 8px 10px;
+      text-align: left; color: var(--dim);
+      font-size: 11px; text-transform: uppercase; letter-spacing: 0.5px;
+      border-bottom: 2px solid var(--border); white-space: nowrap;
+    }
+    td { padding: 8px 10px; border-bottom: 1px solid var(--border); white-space: nowrap; }
+    tr:hover td { background: rgba(255,255,255,0.03); }
+
+    .stat-row { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+    .stat-row:last-child { border-bottom: none; }
+    .stat-label { color: var(--dim); }
+    .stat-value { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+    /* ===== PRINT MODAL ===== */
+    #modal-print {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,0.82); z-index: 200;
+      overflow-y: auto; -webkit-overflow-scrolling: touch;
+    }
+    #modal-print.active { display: block; }
+    .modal-inner { max-width: 580px; margin: 24px auto; background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 24px; }
+    .modal-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 20px; }
+    .modal-header h2 { font-size: 18px; font-weight: 700; }
+    .btn-x { background: none; border: none; color: var(--dim); font-size: 28px; cursor: pointer; line-height: 1; padding: 2px 6px; }
+    .qr-print-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+    .qr-card { background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 12px; text-align: center; }
+    .qr-card img { width: 100%; max-width: 130px; aspect-ratio: 1; image-rendering: pixelated; }
+    .qr-card .ql { font-size: 13px; font-weight: 700; color: var(--green); margin-top: 8px; }
+    .qr-card .qs { font-size: 11px; color: var(--dim); margin-top: 2px; }
+    .print-sec { font-size: 11px; color: var(--dim); text-transform: uppercase; letter-spacing: 1px; margin: 16px 0 10px; }
+
+    /* ===== UTIL ===== */
+    .mt8 { margin-top: 8px; }
+    .mb8 { margin-bottom: 8px; }
+    .tc  { text-align: center; }
+    .green { color: var(--green); }
+    .blue  { color: var(--blue); }
+    .dim   { color: var(--dim); }
+
+    /* ===== PRINT ===== */
+    @media print {
+      body { background: #fff; color: #000; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+
+<!-- OFFLINE BAR -->
+<div id="offline-bar">Offline — dati salvati localmente</div>
+
+<!-- TOAST -->
+<div id="toast"></div>
+
+<!-- Hidden canvas for QR frame processing (iOS: no OffscreenCanvas) -->
+<canvas id="canvas-process" style="display:none"></canvas>
+
+<!-- ===========================================
+     SCREEN 1 — LANDING
+     =========================================== -->
+<div id="scr-landing" class="screen active">
+  <div class="logo">
+    <h1>AGV POSITIONING</h1>
+    <p>Sistema di posizionamento con marker QR</p>
+  </div>
+
+  <div class="card">
+    <div class="card-title">Operatore</div>
+    <label for="inp-name">Il tuo nome</label>
+    <input type="text" id="inp-name" placeholder="es. Mario Rossi" autocomplete="name">
+  </div>
+
+  <div class="card">
+    <div class="card-title">Sessione</div>
+
+    <div class="toggle-row">
+      <label for="tog-viewer">Modalità Viewer (desktop, senza camera)</label>
+      <label class="toggle">
+        <input type="checkbox" id="tog-viewer">
+        <span class="toggle-slider"></span>
+      </label>
+    </div>
+
+    <button class="btn" id="btn-create">Crea nuova sessione</button>
+
+    <div id="new-sess-area" style="display:none">
+      <div class="code-display" id="code-display">
+        <div class="big-code" id="big-code">----</div>
+        <p>Tocca per copiare • Condividi con gli operatori</p>
+      </div>
+      <button class="btn mt8" id="btn-enter-created">Entra nella sessione →</button>
+    </div>
+
+    <div style="text-align:center; color:var(--dim); font-size:13px; padding:12px 0;">oppure</div>
+
+    <label for="inp-code">Codice sessione (4 caratteri)</label>
+    <input type="text" id="inp-code" placeholder="es. A3K7" maxlength="4"
+           style="text-transform:uppercase; letter-spacing:6px; font-size:24px; text-align:center; font-weight:900">
+    <button class="btn sec" id="btn-join">Unisciti alla sessione</button>
+  </div>
+</div>
+
+<!-- ===========================================
+     SCREEN 2 — OPERATOR
+     =========================================== -->
+<div id="scr-operator" class="screen-flex">
+  <div id="op-offline" style="display:none; background:var(--red); color:#fff; text-align:center; padding:6px; font-size:13px; font-weight:700; flex-shrink:0;">
+    Offline — dati locali
+  </div>
+
+  <!-- Header -->
+  <div class="op-header">
+    <div class="session-pill" id="op-pill">----</div>
+    <div class="op-name-label" id="op-name-lbl">Operatore</div>
+    <div class="conn-dot" id="op-conn"></div>
+  </div>
+
+  <!-- Camera -->
+  <div class="cam-wrap">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas-overlay"></canvas>
+
+    <div class="cam-overlay" id="cam-overlay">
+      <svg width="52" height="52" viewBox="0 0 24 24" fill="none" stroke="var(--green)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/>
+        <circle cx="12" cy="13" r="4"/>
+      </svg>
+      <p>Tocca il pulsante per avviare la camera posteriore e scansionare i marker QR</p>
+      <button class="btn" id="btn-start-cam" style="max-width:200px">Avvia Camera</button>
+    </div>
+  </div>
+
+  <!-- File upload fallback -->
+  <div id="upload-area">
+    <p class="dim" style="font-size:13px; margin-bottom:10px;">Camera non disponibile — carica un'immagine:</p>
+    <label class="upload-label" for="upload-input">Scegli immagine</label>
+    <input type="file" id="upload-input" accept="image/*" capture="environment">
+    <p id="upload-fname" style="margin-top:8px; font-size:12px; color:var(--dim);"></p>
+  </div>
+
+  <!-- Body -->
+  <div class="op-body">
+    <!-- Capture -->
+    <button id="btn-capture" disabled>📷 SCATTA E ANALIZZA</button>
+
+    <!-- QR badges -->
+    <div class="sec-title">Marker rilevati</div>
+    <div class="qr-badges" id="qr-badges">
+      <span class="qr-badge" data-qr="T0">T0</span>
+      <span class="qr-badge" data-qr="T1">T1</span>
+      <span class="qr-badge" data-qr="T2">T2</span>
+      <span class="qr-badge" data-qr="T3">T3</span>
+      <span class="qr-badge" data-qr="V0">V0</span>
+      <span class="qr-badge" data-qr="V1">V1</span>
+      <span class="qr-badge" data-qr="V2">V2</span>
+      <span class="qr-badge" data-qr="V3">V3</span>
+    </div>
+
+    <!-- Position -->
+    <div class="sec-title">Posizione AGV</div>
+    <div class="readout-grid">
+      <div class="readout-cell"><div class="rl">X (mm)</div><div class="rv" id="v-x">—</div></div>
+      <div class="readout-cell"><div class="rl">Y (mm)</div><div class="rv" id="v-y">—</div></div>
+      <div class="readout-cell"><div class="rl">Z (mm)</div><div class="rv" id="v-z">—</div></div>
+      <div class="readout-cell"><div class="rl">θ (°)</div><div class="rv" id="v-t">—</div></div>
+    </div>
+
+    <!-- Delta -->
+    <div class="sec-title">Errore rispetto a t0</div>
+    <div class="readout-grid">
+      <div class="readout-cell"><div class="rl">ΔX (mm)</div><div class="rv" id="v-dx">—</div></div>
+      <div class="readout-cell"><div class="rl">ΔY (mm)</div><div class="rv" id="v-dy">—</div></div>
+      <div class="readout-cell"><div class="rl">ΔZ (mm)</div><div class="rv" id="v-dz">—</div></div>
+      <div class="readout-cell"><div class="rl">|E| (mm)</div><div class="rv" id="v-e">—</div></div>
+    </div>
+
+    <!-- Actions -->
+    <div class="action-row">
+      <button class="btn sec" id="btn-set-ref">Imposta t0 (riferimento)</button>
+      <button class="btn blue" id="btn-sample" disabled>Campiona posizione</button>
+    </div>
+
+    <!-- Mini list -->
+    <div class="mini-list">
+      <div class="mini-list-head">Ultime misure</div>
+      <div id="mini-rows">
+        <div class="mini-row dim" style="justify-content:center;">Nessuna misura ancora</div>
+      </div>
+    </div>
+
+    <button class="btn red" id="btn-leave-op" style="margin-top:8px; margin-bottom:24px;">Abbandona sessione</button>
+  </div>
+</div>
+
+<!-- ===========================================
+     SCREEN 3 — VIEWER
+     =========================================== -->
+<div id="scr-viewer" class="screen-flex">
+  <div class="viewer-header no-print">
+    <div class="session-pill" id="v-pill">----</div>
+    <h1>Viewer AGV</h1>
+    <div class="conn-dot" id="v-conn"></div>
+    <button class="btn no-print" id="btn-leave-v" style="width:auto; padding:8px 16px; font-size:13px;">Esci</button>
+  </div>
+
+  <div class="viewer-body">
+    <!-- Main table -->
+    <div class="viewer-main">
+      <!-- 2D position map -->
+      <div style="margin-bottom:8px; display:flex; align-items:center; gap:10px;">
+        <h2 style="font-size:15px; font-weight:700;">Mappa posizioni (vista dall'alto)</h2>
+        <span style="font-size:11px; color:var(--dim);">X = avanti · Y = laterale</span>
+      </div>
+      <div class="map-wrap">
+        <canvas id="pos-map" height="260"></canvas>
+        <div class="map-legend">
+          <span><i style="background:var(--blue); border-radius:2px;"></i> Riferimento t0</span>
+          <span><i style="background:var(--green);"></i> |E| &lt; 1 mm</span>
+          <span><i style="background:var(--yellow);"></i> |E| 1–3 mm</span>
+          <span><i style="background:var(--red);"></i> |E| &gt; 3 mm</span>
+          <span><i style="background:#fff; border:1.5px solid var(--green); border-radius:2px;"></i> AGV (orientamento)</span>
+        </div>
+      </div>
+
+      <div style="display:flex; align-items:center; gap:12px; margin-bottom:12px;">
+        <h2 style="font-size:15px; font-weight:700;">Misure in tempo reale</h2>
+        <span id="v-count" style="background:var(--green); color:#0d0f14; border-radius:20px; padding:2px 10px; font-size:12px; font-weight:700;">0</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th><th>Operatore</th>
+              <th>X (mm)</th><th>Y (mm)</th><th>Z (mm)</th><th>θ (°)</th>
+              <th>ΔX</th><th>ΔY</th><th>ΔZ</th><th>|E| (mm)</th>
+              <th>GND</th><th>AGV</th><th>Ora</th>
+            </tr>
+          </thead>
+          <tbody id="v-tbody">
+            <tr><td colspan="13" style="text-align:center; color:var(--dim); padding:24px;">In attesa di misure…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Sidebar -->
+    <div class="viewer-sidebar no-print">
+      <div class="card-title">Riferimento t0</div>
+      <div id="v-ref" class="card" style="margin-bottom:16px;">
+        <p class="dim" style="font-size:13px;">Nessun riferimento impostato</p>
+      </div>
+
+      <div class="card-title">Statistiche |E|</div>
+      <div class="card" style="margin-bottom:16px;">
+        <div class="stat-row"><span class="stat-label">Media</span><span class="stat-value" id="s-mean">—</span></div>
+        <div class="stat-row"><span class="stat-label">σ</span><span class="stat-value" id="s-std">—</span></div>
+        <div class="stat-row"><span class="stat-label">Max</span><span class="stat-value" id="s-max">—</span></div>
+        <div class="stat-row"><span class="stat-label">Min</span><span class="stat-value" id="s-min">—</span></div>
+      </div>
+
+      <div class="card-title">Operatori attivi</div>
+      <div id="v-ops" class="card" style="margin-bottom:16px;">
+        <p class="dim" style="font-size:13px;">Nessun operatore</p>
+      </div>
+
+      <button class="btn mb8" id="btn-csv">⬇ Esporta CSV</button>
+      <button class="btn sec" id="btn-print">🖨 Stampa marker QR</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===========================================
+     MODAL — STAMPA MARKER
+     =========================================== -->
+<div id="modal-print">
+  <div class="modal-inner">
+    <div class="modal-header">
+      <h2>Stampa Marker QR</h2>
+      <button class="btn-x" id="btn-close-print">×</button>
+    </div>
+
+    <div class="print-sec">Foglio 1 — Terra (A3) — rettangolo 400 × 200 mm</div>
+    <div class="qr-print-grid">
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=T0&margin=6" alt="T0" loading="lazy">
+        <div class="ql">T0</div><div class="qs">Angolo BL — Origine (0, 0)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=T1&margin=6" alt="T1" loading="lazy">
+        <div class="ql">T1</div><div class="qs">Angolo BR — destra (400, 0)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=T2&margin=6" alt="T2" loading="lazy">
+        <div class="ql">T2</div><div class="qs">Angolo TL — alto-sinistra (0, 200)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=T3&margin=6" alt="T3" loading="lazy">
+        <div class="ql">T3</div><div class="qs">Angolo TR — alto-destra (400, 200)</div>
+      </div>
+    </div>
+
+    <div class="print-sec">Foglio 2 — AGV (A4) — quadrato 200 × 200 mm</div>
+    <div class="qr-print-grid">
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=V0&margin=6" alt="V0" loading="lazy">
+        <div class="ql">V0</div><div class="qs">Angolo BL (0, 0)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=V1&margin=6" alt="V1" loading="lazy">
+        <div class="ql">V1</div><div class="qs">Angolo BR (200, 0)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=V2&margin=6" alt="V2" loading="lazy">
+        <div class="ql">V2</div><div class="qs">Angolo TL (0, 200)</div>
+      </div>
+      <div class="qr-card">
+        <img src="https://api.qrserver.com/v1/create-qr-code/?size=600x600&data=V3&margin=6" alt="V3" loading="lazy">
+        <div class="ql">V3</div><div class="qs">Angolo TR (200, 200)</div>
+      </div>
+    </div>
+
+    <div style="background:var(--bg); border-radius:8px; padding:16px; margin-bottom:16px;">
+      <div style="font-size:13px; font-weight:700; margin-bottom:8px; color:var(--green);">Istruzioni di montaggio</div>
+      <ol style="font-size:12px; color:var(--dim); padding-left:16px; line-height:1.9;">
+        <li>Stampare su carta normale (colori o bianco/nero)</li>
+        <li>Marker T0–T3 → a terra, angoli di un rettangolo <strong style="color:var(--text)">400 × 200 mm</strong></li>
+        <li>Marker V0–V3 → sull'AGV, angoli di un quadrato <strong style="color:var(--text)">200 × 200 mm</strong></li>
+        <li>Marker piatti, non riflettenti, ben illuminati</li>
+        <li>Distanza di ripresa ottimale: 0.5 – 2 m</li>
+      </ol>
+    </div>
+
+    <button class="btn" id="btn-do-print">🖨 Stampa questa pagina</button>
+  </div>
+</div>
+
+<!-- ===========================================
+     JAVASCRIPT
+     =========================================== -->
+<script>
+// =========================================================
+//  FIREBASE CONFIG
+//  ⚠️  SOSTITUISCI con la tua configurazione Firebase
+//  console.firebase.google.com → Aggiungi app web → Copia firebaseConfig
+// =========================================================
+var firebaseConfig = {
+  apiKey:            "INSERISCI_API_KEY",
+  authDomain:        "INSERISCI_PROJECT_ID.firebaseapp.com",
+  databaseURL:       "https://INSERISCI_PROJECT_ID-default-rtdb.europe-west1.firebasedatabase.app",
+  projectId:         "INSERISCI_PROJECT_ID",
+  storageBucket:     "INSERISCI_PROJECT_ID.appspot.com",
+  messagingSenderId: "INSERISCI_SENDER_ID",
+  appId:             "INSERISCI_APP_ID"
+};
+
+// =========================================================
+//  MARKER CONFIGURATION (physical mm)
+// =========================================================
+var MARKER_CFG = {
+  terra: {
+    'T0': [  0,   0],   // bottom-left  (origin)
+    'T1': [400,   0],   // bottom-right
+    'T2': [  0, 200],   // top-left
+    'T3': [400, 200],   // top-right
+  },
+  agv: {
+    'V0': [  0,   0],
+    'V1': [200,   0],
+    'V2': [  0, 200],
+    'V3': [200, 200],
+  },
+  qrPhysicalSizeMm: 60,
+};
+
+// =========================================================
+//  APP STATE
+// =========================================================
+var S = {
+  opName:      '',
+  opId:        '',
+  sessCode:    '',
+  isViewer:    false,
+  isOnline:    false,
+  camActive:   false,
+  lastDet:     {},       // id → {cx, cy, size, corners}
+  lastPos:     null,     // {x, y, z, theta, gndCount, agvCount}
+  reference:   null,     // {x, y, z, theta, ts, operatorName}
+  measures:    [],
+  mCount:      0,
+  pending:     [],       // offline queue
+  db:          null,
+  listeners:   [],       // [{ref, event}]
+};
+
+// =========================================================
+//  UTILITIES
+// =========================================================
+function genCode() {
+  var chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  var c = '';
+  for (var i = 0; i < 4; i++) c += chars[Math.floor(Math.random() * chars.length)];
+  return c;
+}
+
+function genUUID() {
+  var d = Date.now();
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function(c) {
+    var r = (d + Math.random() * 16) % 16 | 0;
+    d = Math.floor(d / 16);
+    return (c === 'x' ? r : (r & 0x3 | 0x8)).toString(16);
+  });
+}
+
+function toast(msg, ms) {
+  var el = document.getElementById('toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  setTimeout(function() { el.classList.remove('show'); }, ms || 2600);
+}
+
+function fmt(v, d) {
+  if (v === null || v === undefined || (typeof v === 'number' && isNaN(v))) return '—';
+  return Number(v).toFixed(d !== undefined ? d : 1);
+}
+
+function dClass(v) {
+  var a = Math.abs(v);
+  return a < 1 ? 'd-ok' : a < 3 ? 'd-warn' : 'd-bad';
+}
+
+function showScr(id) {
+  ['scr-landing','scr-operator','scr-viewer'].forEach(function(s) {
+    var el = document.getElementById(s);
+    el.classList.remove('active');
+  });
+  document.getElementById(id).classList.add('active');
+}
+
+// =========================================================
+//  FIREBASE INIT
+// =========================================================
+function initFirebase() {
+  try {
+    firebase.initializeApp(firebaseConfig);
+    S.db = firebase.database();
+    S.db.ref('.info/connected').on('value', function(snap) {
+      S.isOnline = snap.val() === true;
+      updateConnUI();
+      if (S.isOnline && S.pending.length > 0) syncPending();
+    });
+  } catch (e) {
+    console.warn('Firebase init error:', e);
+    S.db = null;
+    S.isOnline = false;
+    updateConnUI();
+  }
+}
+
+function updateConnUI() {
+  document.querySelectorAll('.conn-dot').forEach(function(d) {
+    d.classList.toggle('online', S.isOnline);
+  });
+  document.getElementById('offline-bar').classList.toggle('vis', !S.isOnline);
+  var opOff = document.getElementById('op-offline');
+  if (opOff) opOff.style.display = S.isOnline ? 'none' : 'block';
+}
+
+// =========================================================
+//  SESSION
+// =========================================================
+function createSession(code) {
+  if (!S.db) return;
+  S.db.ref('sessions/' + code + '/meta').set({
+    created: Date.now(),
+    name: S.opName + '_session',
+  });
+}
+
+function joinSession(code, asViewer) {
+  S.sessCode  = code;
+  S.isViewer  = asViewer;
+  localStorage.setItem('agv_name', S.opName);
+  localStorage.setItem('agv_id',   S.opId);
+  localStorage.setItem('agv_sess', code);
+  if (asViewer) enterViewer(); else enterOperator();
+}
+
+// =========================================================
+//  OPERATOR MODE
+// =========================================================
+function enterOperator() {
+  document.getElementById('op-pill').textContent     = S.sessCode;
+  document.getElementById('op-name-lbl').textContent = S.opName;
+  showScr('scr-operator');
+  updateConnUI();
+
+  // Listen for reference
+  if (S.db) {
+    var rRef = S.db.ref('sessions/' + S.sessCode + '/meta/reference');
+    rRef.on('value', function(snap) {
+      S.reference = snap.val();
+      if (S.lastPos) updatePosDisplay(S.lastPos);
+    });
+    S.listeners.push({ ref: rRef, ev: 'value' });
+  }
+}
+
+// =========================================================
+//  CAMERA
+// =========================================================
+function startCamera() {
+  var video   = document.getElementById('video');
+  var overlay = document.getElementById('cam-overlay');
+
+  var con1 = {
+    video: {
+      facingMode: { exact: 'environment' },
+      width:  { ideal: 1920, min: 1280 },
+      height: { ideal: 1080, min: 720 },
+    },
+    audio: false,
+  };
+  var con2 = {
+    video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } },
+    audio: false,
+  };
+
+  function onStream(stream) {
+    video.srcObject = stream;
+    video.play();
+    overlay.style.display = 'none';
+    S.camActive = true;
+    document.getElementById('btn-capture').disabled = false;
+    video.addEventListener('loadedmetadata', resizeOverlay);
+    resizeOverlay();
+  }
+
+  function onFail(err) {
+    console.warn('Camera error:', err);
+    overlay.style.display = 'none';
+    document.getElementById('upload-area').classList.add('vis');
+    document.getElementById('btn-capture').disabled = false;
+    toast('Camera non disponibile. Carica un\'immagine.', 4000);
+  }
+
+  navigator.mediaDevices.getUserMedia(con1)
+    .then(onStream)
+    .catch(function() {
+      navigator.mediaDevices.getUserMedia(con2)
+        .then(onStream)
+        .catch(onFail);
+    });
+}
+
+function resizeOverlay() {
+  var video  = document.getElementById('video');
+  var canvas = document.getElementById('canvas-overlay');
+  canvas.width  = video.videoWidth  || video.clientWidth;
+  canvas.height = video.videoHeight || video.clientHeight;
+}
+
+// =========================================================
+//  QR DETECTION — iterative masking
+// =========================================================
+function captureAndAnalyze() {
+  var video = document.getElementById('video');
+  // Use document.createElement canvas — no OffscreenCanvas (iOS)
+  var proc  = document.getElementById('canvas-process');
+
+  if (S.camActive && video.readyState >= 2) {
+    var w = video.videoWidth, h = video.videoHeight;
+    if (!w || !h) { toast('Camera non pronta, riprova.'); return; }
+    proc.width  = w;
+    proc.height = h;
+    proc.getContext('2d').drawImage(video, 0, 0, w, h);
+    processCanvas(proc);
+  } else {
+    var fi = document.getElementById('upload-input');
+    if (!fi.files || !fi.files[0]) { toast('Nessuna immagine selezionata.'); return; }
+    var img = new Image();
+    var url = URL.createObjectURL(fi.files[0]);
+    img.onload = function() {
+      proc.width  = img.width;
+      proc.height = img.height;
+      proc.getContext('2d').drawImage(img, 0, 0);
+      URL.revokeObjectURL(url);
+      processCanvas(proc);
+    };
+    img.src = url;
+  }
+}
+
+function processCanvas(canvas) {
+  var ctx  = canvas.getContext('2d');
+  var w    = canvas.width, h = canvas.height;
+  var det  = {};
+
+  for (var iter = 0; iter < 16; iter++) {
+    var imgData = ctx.getImageData(0, 0, w, h);
+    var code    = jsQR(imgData.data, w, h, { inversionAttempts: 'dontInvert' });
+    if (!code) break;
+
+    var id = code.data.trim().toUpperCase();
+    var loc = code.location;
+
+    var cx = (loc.topLeftCorner.x + loc.topRightCorner.x +
+              loc.bottomLeftCorner.x + loc.bottomRightCorner.x) / 4;
+    var cy = (loc.topLeftCorner.y + loc.topRightCorner.y +
+              loc.bottomLeftCorner.y + loc.bottomRightCorner.y) / 4;
+
+    var dxA = loc.topRightCorner.x - loc.topLeftCorner.x;
+    var dyA = loc.topRightCorner.y - loc.topLeftCorner.y;
+    var dxB = loc.bottomLeftCorner.x - loc.topLeftCorner.x;
+    var dyB = loc.bottomLeftCorner.y - loc.topLeftCorner.y;
+    var size = (Math.sqrt(dxA*dxA + dyA*dyA) + Math.sqrt(dxB*dxB + dyB*dyB)) / 2;
+
+    if (MARKER_CFG.terra[id] !== undefined || MARKER_CFG.agv[id] !== undefined) {
+      det[id] = { cx: cx, cy: cy, size: size, loc: loc };
+    }
+
+    // Mask region with white so jsQR skips it next iteration
+    var xs = [loc.topLeftCorner.x, loc.topRightCorner.x, loc.bottomLeftCorner.x, loc.bottomRightCorner.x];
+    var ys = [loc.topLeftCorner.y, loc.topRightCorner.y, loc.bottomLeftCorner.y, loc.bottomRightCorner.y];
+    var x0 = Math.max(0, Math.floor(Math.min.apply(null, xs)) - 10);
+    var y0 = Math.max(0, Math.floor(Math.min.apply(null, ys)) - 10);
+    var x1 = Math.min(w, Math.ceil(Math.max.apply(null, xs))  + 10);
+    var y1 = Math.min(h, Math.ceil(Math.max.apply(null, ys))  + 10);
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+  }
+
+  S.lastDet = det;
+  updateQRBadges(det);
+  drawOverlay(det, canvas);
+
+  var pos = estimatePos(det);
+  if (pos) {
+    S.lastPos = pos;
+    updatePosDisplay(pos);
+    document.getElementById('btn-sample').disabled = false;
+  } else {
+    toast('Rilevamento insufficiente — servono almeno 3 marker terra + almeno 1 marker AGV.');
+  }
+}
+
+// =========================================================
+//  POSITION ESTIMATION
+// =========================================================
+function estimatePos(det) {
+  // Collect terra
+  var tSrc = [], tDst = [];
+  var tKeys = Object.keys(MARKER_CFG.terra);
+  for (var i = 0; i < tKeys.length; i++) {
+    var id = tKeys[i];
+    if (det[id]) {
+      tSrc.push([det[id].cx, det[id].cy]);
+      tDst.push(MARKER_CFG.terra[id]);
+    }
+  }
+  if (tSrc.length < 3) return null;
+
+  var H = computeHomography(tSrc, tDst);
+  if (!H) return null;
+
+  // Collect AGV
+  var aKeys = Object.keys(MARKER_CFG.agv);
+  var aPts  = [], aSizes = [];
+  for (var j = 0; j < aKeys.length; j++) {
+    if (det[aKeys[j]]) {
+      aPts.push([det[aKeys[j]].cx, det[aKeys[j]].cy]);
+      aSizes.push(det[aKeys[j]].size);
+    }
+  }
+  if (aPts.length === 0) return null;
+
+  // AGV center
+  var agvCx = 0, agvCy = 0;
+  for (var k = 0; k < aPts.length; k++) { agvCx += aPts[k][0]; agvCy += aPts[k][1]; }
+  agvCx /= aPts.length; agvCy /= aPts.length;
+
+  // World X, Z
+  var xz     = applyH(H, agvCx, agvCy);
+  var worldX = xz[0], worldZ = xz[1];
+
+  // World Y via vertical pixel scale
+  var tSizes = [];
+  for (var ti = 0; ti < tKeys.length; ti++) {
+    if (det[tKeys[ti]]) tSizes.push(det[tKeys[ti]].size);
+  }
+  var avgTSz   = tSizes.reduce(function(a,b){return a+b;},0) / tSizes.length;
+  var mmPerPx  = MARKER_CFG.qrPhysicalSizeMm / avgTSz;
+  var tCyMean  = 0;
+  for (var ti2 = 0; ti2 < tKeys.length; ti2++) {
+    if (det[tKeys[ti2]]) tCyMean += det[tKeys[ti2]].cy;
+  }
+  tCyMean /= tSrc.length;
+  var worldY = (tCyMean - agvCy) * mmPerPx;
+
+  // Theta
+  var theta = 0;
+  if (det['V0'] && det['V1']) {
+    theta = Math.atan2(det['V1'].cy - det['V0'].cy, det['V1'].cx - det['V0'].cx) * 180 / Math.PI;
+  } else {
+    var af = [];
+    for (var ai = 0; ai < aKeys.length; ai++) { if (det[aKeys[ai]]) af.push(det[aKeys[ai]]); }
+    if (af.length >= 2) theta = Math.atan2(af[1].cy - af[0].cy, af[1].cx - af[0].cx) * 180 / Math.PI;
+  }
+
+  return { x: worldX, y: worldY, z: worldZ, theta: theta,
+           gndCount: tSrc.length, agvCount: aPts.length };
+}
+
+// =========================================================
+//  HOMOGRAPHY — DLT + Hartley normalization
+// =========================================================
+function computeHomography(src, dst) {
+  var n = src.length;
+  if (n < 3) return null;
+
+  var sN = hartley(src), dN = hartley(dst);
+  var sP = sN.pts, dP = dN.pts, Ts = sN.T, Td = dN.T;
+
+  // Build A matrix (2n × 9)
+  var A = [];
+  for (var i = 0; i < n; i++) {
+    var sx = sP[i][0], sy = sP[i][1];
+    var dx = dP[i][0], dy = dP[i][1];
+    A.push([-sx, -sy, -1,   0,   0,  0, dx*sx, dx*sy, dx]);
+    A.push([  0,   0,  0, -sx, -sy, -1, dy*sx, dy*sy, dy]);
+  }
+
+  // Solve for h with h[8]=1 constraint
+  var h = solveDLT(A);
+  if (!h) return null;
+
+  var Hn = [[h[0],h[1],h[2]],[h[3],h[4],h[5]],[h[6],h[7],h[8]]];
+  return mat3mul(mat3mul(mat3inv(Td), Hn), Ts);
+}
+
+function hartley(pts) {
+  var n  = pts.length;
+  var mx = 0, my = 0;
+  for (var i = 0; i < n; i++) { mx += pts[i][0]; my += pts[i][1]; }
+  mx /= n; my /= n;
+
+  var sc = 0;
+  for (var j = 0; j < n; j++) sc += Math.sqrt((pts[j][0]-mx)*(pts[j][0]-mx)+(pts[j][1]-my)*(pts[j][1]-my));
+  sc /= n;
+  if (sc < 1e-10) sc = 1;
+  sc = Math.sqrt(2) / sc;
+
+  var T = [[sc, 0, -sc*mx],[0, sc, -sc*my],[0, 0, 1]];
+  var norm = pts.map(function(p){ return [sc*(p[0]-mx), sc*(p[1]-my)]; });
+  return { pts: norm, T: T };
+}
+
+function solveDLT(A) {
+  // Constraint h[8]=1 → move col 8 to RHS, solve 8×8
+  var m = Math.min(A.length, 8);
+  var mat = [], rhs = [];
+  for (var i = 0; i < m; i++) {
+    var row = [];
+    for (var j = 0; j < 8; j++) row.push(A[i][j]);
+    mat.push(row);
+    rhs.push(-A[i][8]);
+  }
+  var sol = gaussElim(mat, rhs);
+  if (!sol) return null;
+  sol.push(1);
+  return sol;
+}
+
+function gaussElim(A, b) {
+  var n = A.length, m = A[0].length;
+  var a = A.map(function(r){ return r.slice(); });
+  // Augment
+  for (var i = 0; i < n; i++) a[i].push(b[i]);
+
+  for (var col = 0; col < m && col < n; col++) {
+    // Partial pivot
+    var best = col;
+    for (var r = col+1; r < n; r++) {
+      if (Math.abs(a[r][col]) > Math.abs(a[best][col])) best = r;
+    }
+    var tmp = a[col]; a[col] = a[best]; a[best] = tmp;
+    if (Math.abs(a[col][col]) < 1e-12) continue;
+    for (var r2 = col+1; r2 < n; r2++) {
+      var f = a[r2][col] / a[col][col];
+      for (var c = col; c <= m; c++) a[r2][c] -= f * a[col][c];
+    }
+  }
+
+  var res = new Array(m).fill(0);
+  for (var i2 = m-1; i2 >= 0; i2--) {
+    if (Math.abs(a[i2][i2]) < 1e-12) continue;
+    var s = a[i2][m];
+    for (var j2 = i2+1; j2 < m; j2++) s -= a[i2][j2] * res[j2];
+    res[i2] = s / a[i2][i2];
+  }
+  return res;
+}
+
+function applyH(H, x, y) {
+  var w  = H[2][0]*x + H[2][1]*y + H[2][2];
+  var wx = H[0][0]*x + H[0][1]*y + H[0][2];
+  var wy = H[1][0]*x + H[1][1]*y + H[1][2];
+  if (Math.abs(w) < 1e-10) return [0, 0];
+  return [wx/w, wy/w];
+}
+
+function mat3mul(A, B) {
+  var C = [[0,0,0],[0,0,0],[0,0,0]];
+  for (var i=0;i<3;i++) for (var j=0;j<3;j++) for (var k=0;k<3;k++) C[i][j]+=A[i][k]*B[k][j];
+  return C;
+}
+
+function mat3inv(M) {
+  var a=M[0][0],b=M[0][1],c=M[0][2],d=M[1][0],e=M[1][1],f=M[1][2],g=M[2][0],h=M[2][1],k=M[2][2];
+  var det = a*(e*k-f*h) - b*(d*k-f*g) + c*(d*h-e*g);
+  if (Math.abs(det)<1e-10) return M;
+  var inv=1/det;
+  return [
+    [(e*k-f*h)*inv, (c*h-b*k)*inv, (b*f-c*e)*inv],
+    [(f*g-d*k)*inv, (a*k-c*g)*inv, (c*d-a*f)*inv],
+    [(d*h-e*g)*inv, (b*g-a*h)*inv, (a*e-b*d)*inv],
+  ];
+}
+
+// =========================================================
+//  UI — OPERATOR
+// =========================================================
+function updateQRBadges(det) {
+  document.querySelectorAll('.qr-badge').forEach(function(b) {
+    b.classList.toggle('ok', !!det[b.getAttribute('data-qr')]);
+  });
+}
+
+function updatePosDisplay(pos) {
+  document.getElementById('v-x').textContent = fmt(pos.x);
+  document.getElementById('v-y').textContent = fmt(pos.y);
+  document.getElementById('v-z').textContent = fmt(pos.z);
+  document.getElementById('v-t').textContent = fmt(pos.theta, 1);
+
+  if (S.reference) {
+    var dx = pos.x - S.reference.x;
+    var dy = pos.y - S.reference.y;
+    var dz = pos.z - S.reference.z;
+    var et = Math.sqrt(dx*dx + dy*dy + dz*dz);
+    setDelta('v-dx', dx);
+    setDelta('v-dy', dy);
+    setDelta('v-dz', dz);
+    setDelta('v-e',  et);
+    document.getElementById('btn-sample').disabled = false;
+  }
+}
+
+function setDelta(id, v) {
+  var el = document.getElementById(id);
+  el.textContent = (v >= 0 ? '+' : '') + fmt(v);
+  el.className = 'rv ' + dClass(v);
+}
+
+function drawOverlay(det, srcCanvas) {
+  if (!S.camActive) return;
+  var video  = document.getElementById('video');
+  var canvas = document.getElementById('canvas-overlay');
+  canvas.width  = video.clientWidth;
+  canvas.height = video.clientHeight;
+  var ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  var sx = canvas.width  / (srcCanvas.width  || 1);
+  var sy = canvas.height / (srcCanvas.height || 1);
+
+  Object.keys(det).forEach(function(id) {
+    var d  = det[id];
+    var lc = d.loc;
+    var isAgv = !!MARKER_CFG.agv[id];
+    ctx.strokeStyle = isAgv ? '#90cdf4' : '#3ddc84';
+    ctx.lineWidth   = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(lc.topLeftCorner.x*sx,     lc.topLeftCorner.y*sy);
+    ctx.lineTo(lc.topRightCorner.x*sx,    lc.topRightCorner.y*sy);
+    ctx.lineTo(lc.bottomRightCorner.x*sx, lc.bottomRightCorner.y*sy);
+    ctx.lineTo(lc.bottomLeftCorner.x*sx,  lc.bottomLeftCorner.y*sy);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.fillStyle = isAgv ? '#90cdf4' : '#3ddc84';
+    ctx.font = 'bold 14px system-ui';
+    ctx.fillText(id, d.cx*sx + 6, d.cy*sy - 6);
+  });
+}
+
+// =========================================================
+//  FIREBASE ACTIONS
+// =========================================================
+function setReference() {
+  if (!S.lastPos) { toast('Scatta prima una foto.'); return; }
+  var ref = {
+    x: S.lastPos.x, y: S.lastPos.y, z: S.lastPos.z, theta: S.lastPos.theta,
+    ts: new Date().toISOString(), operatorName: S.opName,
+  };
+  S.reference = ref;
+  localStorage.setItem('agv_ref_' + S.sessCode, JSON.stringify(ref));
+  updatePosDisplay(S.lastPos);
+
+  if (S.db && S.isOnline) {
+    S.db.ref('sessions/' + S.sessCode + '/meta/reference').set(ref)
+      .then(function() { toast('Riferimento t0 impostato!'); })
+      .catch(function() { toast('Errore Firebase — salvato localmente.'); });
+  } else {
+    toast('Offline — riferimento salvato localmente.');
+  }
+}
+
+function samplePosition() {
+  if (!S.lastPos) { toast('Scatta prima una foto.'); return; }
+  S.mCount++;
+  var n  = S.mCount;
+  var dx = 0, dy = 0, dz = 0, et = 0;
+  if (S.reference) {
+    dx = S.lastPos.x - S.reference.x;
+    dy = S.lastPos.y - S.reference.y;
+    dz = S.lastPos.z - S.reference.z;
+    et = Math.sqrt(dx*dx + dy*dy + dz*dz);
+  }
+  var m = {
+    operatorId: S.opId, operatorName: S.opName, n: n,
+    x: S.lastPos.x, y: S.lastPos.y, z: S.lastPos.z, theta: S.lastPos.theta,
+    dx: dx, dy: dy, dz: dz, etot: et,
+    ts: new Date().toISOString(),
+    gndCount: S.lastPos.gndCount || 0,
+    agvCount: S.lastPos.agvCount || 0,
+  };
+
+  S.measures.push(m);
+  updateMiniList();
+
+  // Save locally
+  var local = JSON.parse(localStorage.getItem('agv_m_' + S.sessCode) || '[]');
+  local.push(m);
+  localStorage.setItem('agv_m_' + S.sessCode, JSON.stringify(local));
+
+  if (S.db && S.isOnline) {
+    S.db.ref('sessions/' + S.sessCode + '/measurements').push(m)
+      .then(function() { toast('Misura #' + n + ' inviata!'); })
+      .catch(function() { S.pending.push(m); toast('Offline — misura #' + n + ' in coda.'); });
+  } else {
+    S.pending.push(m);
+    toast('Offline — misura #' + n + ' in coda.');
+  }
+}
+
+function syncPending() {
+  if (!S.db || !S.isOnline || S.pending.length === 0) return;
+  var toSend = S.pending.splice(0);
+  toSend.forEach(function(m) {
+    S.db.ref('sessions/' + S.sessCode + '/measurements').push(m)
+      .catch(function() { S.pending.push(m); });
+  });
+  toast(toSend.length + ' misure sincronizzate!');
+}
+
+function updateMiniList() {
+  var last3 = S.measures.slice(-3).reverse();
+  var cont  = document.getElementById('mini-rows');
+  cont.innerHTML = '';
+  last3.forEach(function(m) {
+    var ts  = m.ts ? m.ts.split('T')[1].substring(0,8) : '';
+    var row = document.createElement('div');
+    row.className = 'mini-row';
+    row.innerHTML = '<span><strong>#' + m.n + '</strong> X:' + fmt(m.x) + ' Z:' + fmt(m.z) + '</span>' +
+                    '<span class="dim">' + ts + '</span>';
+    cont.appendChild(row);
+  });
+}
+
+// =========================================================
+//  VIEWER MODE
+// =========================================================
+function enterViewer() {
+  document.getElementById('v-pill').textContent = S.sessCode;
+  showScr('scr-viewer');
+  updateConnUI();
+  if (!S.db) { toast('Firebase non configurato. Modalità offline.', 4000); return; }
+
+  var mRef = S.db.ref('sessions/' + S.sessCode + '/measurements');
+  mRef.on('value', function(snap) {
+    var data = snap.val() || {};
+    var rows = Object.values(data).sort(function(a,b){ return a.n - b.n; });
+    S.measures = rows;
+    renderTable(rows);
+    renderStats(rows);
+    renderOps(rows);
+    renderMap();
+  });
+  S.listeners.push({ ref: mRef, ev: 'value' });
+
+  var rRef = S.db.ref('sessions/' + S.sessCode + '/meta/reference');
+  rRef.on('value', function(snap) {
+    S.reference = snap.val();
+    renderRef();
+    renderMap();
+  });
+  S.listeners.push({ ref: rRef, ev: 'value' });
+}
+
+function renderTable(rows) {
+  document.getElementById('v-count').textContent = rows.length;
+  var tbody = document.getElementById('v-tbody');
+  if (rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="13" style="text-align:center;color:var(--dim);padding:24px;">In attesa di misure…</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map(function(m) {
+    var ec   = m.etot < 1 ? 'color:var(--green)' : m.etot < 3 ? 'color:var(--yellow)' : 'color:var(--red)';
+    var ts   = m.ts ? (m.ts.includes('T') ? m.ts.split('T')[1].substring(0,8) : m.ts) : '';
+    var sign = function(v) { return (v !== undefined && v !== null) ? ((v >= 0 ? '+' : '') + fmt(v)) : '—'; };
+    return '<tr>' +
+      '<td>' + m.n + '</td><td>' + (m.operatorName||'—') + '</td>' +
+      '<td>' + fmt(m.x) + '</td><td>' + fmt(m.y) + '</td><td>' + fmt(m.z) + '</td><td>' + fmt(m.theta,1) + '</td>' +
+      '<td>' + sign(m.dx) + '</td><td>' + sign(m.dy) + '</td><td>' + sign(m.dz) + '</td>' +
+      '<td style="' + ec + ';font-weight:700">' + fmt(m.etot) + '</td>' +
+      '<td>' + (m.gndCount||'—') + '</td><td>' + (m.agvCount||'—') + '</td>' +
+      '<td>' + ts + '</td></tr>';
+  }).join('');
+}
+
+function renderStats(rows) {
+  if (rows.length === 0) {
+    ['s-mean','s-std','s-max','s-min'].forEach(function(id){ document.getElementById(id).textContent='—'; });
+    return;
+  }
+  var vals = rows.map(function(r){ return r.etot || 0; });
+  var mean = vals.reduce(function(a,b){return a+b;},0) / vals.length;
+  var std  = Math.sqrt(vals.reduce(function(a,b){return a+Math.pow(b-mean,2);},0) / vals.length);
+  document.getElementById('s-mean').textContent = fmt(mean) + ' mm';
+  document.getElementById('s-std').textContent  = fmt(std)  + ' mm';
+  document.getElementById('s-max').textContent  = fmt(Math.max.apply(null,vals)) + ' mm';
+  document.getElementById('s-min').textContent  = fmt(Math.min.apply(null,vals)) + ' mm';
+}
+
+function renderOps(rows) {
+  var ops = {};
+  rows.forEach(function(m) {
+    var key = m.operatorId || m.operatorName || 'unknown';
+    ops[key] = { name: m.operatorName, last: m.n, ts: m.ts };
+  });
+  var cont = document.getElementById('v-ops');
+  var keys = Object.keys(ops);
+  if (!keys.length) { cont.innerHTML = '<p class="dim" style="font-size:13px;">Nessun operatore</p>'; return; }
+  cont.innerHTML = keys.map(function(k) {
+    var o  = ops[k];
+    var ts = o.ts ? o.ts.split('T')[1].substring(0,8) : '';
+    return '<div style="padding:8px 0; border-bottom:1px solid var(--border); font-size:13px;">' +
+           '<strong>' + (o.name||'Sconosciuto') + '</strong>' +
+           '<br><span class="dim" style="font-size:11px;">Ultima: #' + o.last + ' — ' + ts + '</span></div>';
+  }).join('');
+}
+
+// =========================================================
+//  2D MAP — bird-eye view (X = forward/up, Y = right/lateral)
+//  Matches the vehicle coordinate frame from the top-down drawing:
+//    X axis = vehicle forward direction (up on screen)
+//    Y axis = vehicle lateral direction (right on screen)
+// =========================================================
+function renderMap() {
+  var canvas = document.getElementById('pos-map');
+  if (!canvas) return;
+
+  // Match CSS width
+  var W = canvas.parentElement.clientWidth || 400;
+  var H = 260;
+  canvas.width  = W;
+  canvas.height = H;
+
+  var ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, W, H);
+
+  // Background
+  ctx.fillStyle = '#0d0f14';
+  ctx.fillRect(0, 0, W, H);
+
+  var rows = S.measures;
+  var ref  = S.reference;
+  if (!ref && rows.length === 0) {
+    ctx.fillStyle = '#888';
+    ctx.font = '13px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('In attesa di dati…', W/2, H/2);
+    return;
+  }
+
+  // --- Collect all points (in world mm, X=forward, Y=lateral) ---
+  // Screen layout: X axis points UP, Y axis points RIGHT
+  // screen_x = Y_world, screen_y = -X_world  (so +X = up, +Y = right)
+
+  var allX = [], allY = [];
+  if (ref) { allX.push(ref.x); allY.push(ref.y); }
+  rows.forEach(function(m) { allX.push(m.x); allY.push(m.y); });
+
+  if (allX.length === 0) return;
+
+  var minX = Math.min.apply(null, allX), maxX = Math.max.apply(null, allX);
+  var minY = Math.min.apply(null, allY), maxY = Math.max.apply(null, allY);
+
+  // Add padding (at least 50 mm range so a single point is visible)
+  var rangeX = Math.max(maxX - minX, 50);
+  var rangeY = Math.max(maxY - minY, 50);
+  var padFrac = 0.18;
+  var x0 = minX - rangeX * padFrac, x1 = maxX + rangeX * padFrac;
+  var y0 = minY - rangeY * padFrac, y1 = maxY + rangeY * padFrac;
+
+  // Margins for axis labels
+  var ML = 38, MR = 12, MT = 12, MB = 28;
+  var cW = W - ML - MR, cH = H - MT - MB;
+
+  // World → canvas: X world = up on screen, Y world = right on screen
+  function wx(worldX, worldY) { return ML + ((worldY - y0) / (y1 - y0)) * cW; }
+  function wy(worldX, worldY) { return MT + (1 - (worldX - x0) / (x1 - x0)) * cH; }
+
+  // --- Grid ---
+  ctx.strokeStyle = '#1e2430';
+  ctx.lineWidth   = 1;
+  var nGrid = 5;
+  for (var g = 0; g <= nGrid; g++) {
+    var fx = g / nGrid;
+    var cx0 = ML + fx * cW, cy0 = MT + fx * cH;
+    ctx.beginPath(); ctx.moveTo(cx0, MT); ctx.lineTo(cx0, MT + cH); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(ML, cy0); ctx.lineTo(ML + cW, cy0); ctx.stroke();
+  }
+
+  // --- Axis labels ---
+  ctx.fillStyle = '#555';
+  ctx.font = '10px system-ui';
+  ctx.textAlign = 'center';
+  ctx.fillText('← Y laterale (mm) →', ML + cW/2, H - 4);
+  ctx.save();
+  ctx.translate(10, MT + cH/2);
+  ctx.rotate(-Math.PI/2);
+  ctx.fillText('← X avanti (mm) →', 0, 0);
+  ctx.restore();
+
+  // Tick values
+  ctx.fillStyle = '#444';
+  ctx.font = '9px system-ui';
+  ctx.textAlign = 'center';
+  for (var gx = 0; gx <= nGrid; gx++) {
+    var vx = x0 + (x1 - x0) * (1 - gx / nGrid);
+    var vy = y0 + (y1 - y0) * (gx / nGrid);
+    var px = ML + (gx / nGrid) * cW;
+    var py = MT + (gx / nGrid) * cH;
+    ctx.fillText(Math.round(vy), px, MT + cH + 11);
+    ctx.textAlign = 'right';
+    ctx.fillText(Math.round(vx), ML - 3, py + 3);
+    ctx.textAlign = 'center';
+  }
+
+  // --- Displacement lines from ref to each point ---
+  if (ref) {
+    rows.forEach(function(m) {
+      var x1s = wx(ref.x, ref.y), y1s = wy(ref.x, ref.y);
+      var x2s = wx(m.x,   m.y),   y2s = wy(m.x,   m.y);
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth   = 1;
+      ctx.beginPath(); ctx.moveTo(x1s, y1s); ctx.lineTo(x2s, y2s); ctx.stroke();
+    });
+  }
+
+  // --- Measured points ---
+  rows.forEach(function(m, idx) {
+    var px = wx(m.x, m.y), py = wy(m.x, m.y);
+    var et = m.etot || 0;
+    var col = et < 1 ? '#3ddc84' : et < 3 ? '#f5c842' : '#e05555';
+    ctx.fillStyle = col;
+    ctx.beginPath(); ctx.arc(px, py, 5, 0, Math.PI * 2); ctx.fill();
+    // Index label
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 8px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText(m.n, px, py - 8);
+  });
+
+  // --- Reference t0: draw as AGV silhouette + cross ---
+  if (ref) {
+    var rx = wx(ref.x, ref.y), ry = wy(ref.x, ref.y);
+    var theta = (ref.theta || 0) * Math.PI / 180;
+
+    // AGV body (X = forward = up on screen, so rotation needed)
+    // In screen space: +X_world → up, +Y_world → right
+    // Vehicle forward in screen = (sin(theta_screen), -cos(theta_screen))
+    // theta is measured from Y axis in pixel space, but let's use it as-is rotation
+    var bodyW = 20, bodyH = 30; // px
+
+    ctx.save();
+    ctx.translate(rx, ry);
+    // Convert world theta to screen rotation: world X=up means screen angle = -(theta)
+    ctx.rotate(-theta * Math.PI / 180);
+    ctx.strokeStyle = '#90cdf4';
+    ctx.lineWidth   = 2;
+    ctx.strokeRect(-bodyW/2, -bodyH/2, bodyW, bodyH);
+    // Forward arrow
+    ctx.strokeStyle = '#90cdf4';
+    ctx.lineWidth   = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, 0); ctx.lineTo(0, -bodyH/2 - 6);
+    ctx.lineTo(-4, -bodyH/2 - 2); ctx.moveTo(0, -bodyH/2 - 6); ctx.lineTo(4, -bodyH/2 - 2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Cross
+    ctx.strokeStyle = '#90cdf4';
+    ctx.lineWidth   = 1;
+    ctx.beginPath();
+    ctx.moveTo(rx - 8, ry); ctx.lineTo(rx + 8, ry);
+    ctx.moveTo(rx, ry - 8); ctx.lineTo(rx, ry + 8);
+    ctx.stroke();
+
+    // Label
+    ctx.fillStyle = '#90cdf4';
+    ctx.font = 'bold 9px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('t0', rx, ry + bodyH/2 + 14);
+  }
+}
+
+function renderRef() {
+  var cont = document.getElementById('v-ref');
+  if (!S.reference) { cont.innerHTML='<p class="dim" style="font-size:13px;">Nessun riferimento impostato</p>'; return; }
+  var r = S.reference;
+  cont.innerHTML =
+    '<div class="stat-row"><span class="stat-label">X</span><span class="stat-value blue">'  + fmt(r.x) + ' mm</span></div>' +
+    '<div class="stat-row"><span class="stat-label">Y</span><span class="stat-value blue">'  + fmt(r.y) + ' mm</span></div>' +
+    '<div class="stat-row"><span class="stat-label">Z</span><span class="stat-value blue">'  + fmt(r.z) + ' mm</span></div>' +
+    '<div class="stat-row"><span class="stat-label">θ</span><span class="stat-value blue">'  + fmt(r.theta,1) + '°</span></div>' +
+    (r.operatorName ? '<div class="dim" style="font-size:11px;margin-top:6px;">Da: ' + r.operatorName + '</div>' : '') +
+    (r.ts ? '<div class="dim" style="font-size:11px;">' + r.ts.replace('T',' ').substring(0,19) + '</div>' : '');
+}
+
+// =========================================================
+//  CSV EXPORT
+// =========================================================
+function exportCSV() {
+  if (!S.measures.length) { toast('Nessuna misura da esportare.'); return; }
+  var lines = ['sessione,operatore,n,x_mm,y_mm,z_mm,theta_deg,dx,dy,dz,etot_mm,marker_terra,marker_agv,timestamp'];
+  if (S.reference) {
+    var r = S.reference;
+    lines.push([S.sessCode, r.operatorName||'N/A', 'REF',
+      fmt(r.x), fmt(r.y), fmt(r.z), fmt(r.theta,1), '0','0','0','0','N/A','N/A', r.ts||''].join(','));
+  }
+  S.measures.forEach(function(m) {
+    lines.push([S.sessCode, m.operatorName||'N/A', m.n,
+      fmt(m.x), fmt(m.y), fmt(m.z), fmt(m.theta,1),
+      fmt(m.dx), fmt(m.dy), fmt(m.dz), fmt(m.etot),
+      m.gndCount!==undefined?m.gndCount:'N/A',
+      m.agvCount!==undefined?m.agvCount:'N/A',
+      m.ts||''].join(','));
+  });
+  var blob = new Blob([lines.join('\n')], { type: 'text/csv' });
+  var url  = URL.createObjectURL(blob);
+  var a    = document.createElement('a');
+  a.href   = url;
+  a.download = 'agv_' + S.sessCode + '_' + new Date().toISOString().split('T')[0] + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+  toast('CSV esportato!');
+}
+
+// =========================================================
+//  LEAVE SESSION
+// =========================================================
+function leaveSession() {
+  S.listeners.forEach(function(l) { try { l.ref.off(l.ev); } catch(e){} });
+  S.listeners = [];
+
+  var video = document.getElementById('video');
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach(function(t){ t.stop(); });
+    video.srcObject = null;
+  }
+
+  S.sessCode = ''; S.lastDet = {}; S.lastPos = null; S.reference = null;
+  S.measures = []; S.mCount = 0; S.pending = []; S.camActive = false;
+
+  // Reset operator UI
+  document.getElementById('cam-overlay').style.display = 'flex';
+  document.getElementById('upload-area').classList.remove('vis');
+  document.getElementById('btn-capture').disabled = true;
+  document.getElementById('btn-sample').disabled  = true;
+  document.getElementById('mini-rows').innerHTML =
+    '<div class="mini-row dim" style="justify-content:center;">Nessuna misura ancora</div>';
+  updateQRBadges({});
+  ['v-x','v-y','v-z','v-t','v-dx','v-dy','v-dz','v-e'].forEach(function(id) {
+    var el = document.getElementById(id);
+    el.textContent = '—'; el.className = 'rv';
+  });
+  document.getElementById('new-sess-area').style.display = 'none';
+  document.getElementById('inp-code').value = '';
+
+  showScr('scr-landing');
+}
+
+// =========================================================
+//  BOOT — event listeners (no top-level async/await)
+// =========================================================
+document.addEventListener('DOMContentLoaded', function() {
+  // Restore saved identity
+  S.opName = localStorage.getItem('agv_name') || '';
+  S.opId   = localStorage.getItem('agv_id')   || genUUID();
+  localStorage.setItem('agv_id', S.opId);
+  document.getElementById('inp-name').value = S.opName;
+
+  initFirebase();
+
+  // ── LANDING ──────────────────────────────────────────
+  document.getElementById('inp-name').addEventListener('input', function() {
+    S.opName = this.value.trim();
+    localStorage.setItem('agv_name', S.opName);
+  });
+
+  document.getElementById('inp-code').addEventListener('input', function() {
+    this.value = this.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  });
+
+  document.getElementById('btn-create').addEventListener('click', function() {
+    if (!S.opName) { toast('Inserisci il tuo nome.'); return; }
+    var code = genCode();
+    document.getElementById('big-code').textContent = code;
+    document.getElementById('new-sess-area').style.display = 'block';
+    S.sessCode = code;
+    createSession(code);
+  });
+
+  document.getElementById('big-code').addEventListener('click', function() {
+    var code = this.textContent;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(code)
+        .then(function() { toast('Codice copiato: ' + code); })
+        .catch(function() { toast('Codice: ' + code); });
+    } else {
+      toast('Codice: ' + code);
+    }
+  });
+
+  document.getElementById('btn-enter-created').addEventListener('click', function() {
+    joinSession(S.sessCode, document.getElementById('tog-viewer').checked);
+  });
+
+  document.getElementById('btn-join').addEventListener('click', function() {
+    var code = document.getElementById('inp-code').value.trim().toUpperCase();
+    if (code.length !== 4) { toast('Inserisci un codice valido (4 caratteri).'); return; }
+    if (!S.opName) { toast('Inserisci il tuo nome.'); return; }
+    joinSession(code, document.getElementById('tog-viewer').checked);
+  });
+
+  // ── OPERATOR ─────────────────────────────────────────
+  document.getElementById('btn-start-cam').addEventListener('click', function() {
+    startCamera();
+  });
+
+  document.getElementById('btn-capture').addEventListener('click', function() {
+    captureAndAnalyze();
+  });
+
+  document.getElementById('btn-set-ref').addEventListener('click', function() {
+    setReference();
+  });
+
+  document.getElementById('btn-sample').addEventListener('click', function() {
+    samplePosition();
+  });
+
+  document.getElementById('btn-leave-op').addEventListener('click', function() {
+    leaveSession();
+  });
+
+  document.getElementById('upload-input').addEventListener('change', function() {
+    if (this.files && this.files[0]) {
+      document.getElementById('upload-fname').textContent = this.files[0].name;
+      document.getElementById('btn-capture').disabled = false;
+    }
+  });
+
+  // ── VIEWER ───────────────────────────────────────────
+  document.getElementById('btn-leave-v').addEventListener('click', leaveSession);
+  document.getElementById('btn-csv').addEventListener('click', exportCSV);
+  document.getElementById('btn-print').addEventListener('click', function() {
+    document.getElementById('modal-print').classList.add('active');
+  });
+
+  // ── PRINT MODAL ──────────────────────────────────────
+  document.getElementById('btn-close-print').addEventListener('click', function() {
+    document.getElementById('modal-print').classList.remove('active');
+  });
+  document.getElementById('btn-do-print').addEventListener('click', function() {
+    window.print();
+  });
+  document.getElementById('modal-print').addEventListener('click', function(e) {
+    if (e.target === this) this.classList.remove('active');
+  });
+
+  // ── ONLINE / OFFLINE ─────────────────────────────────
+  window.addEventListener('resize', function() { renderMap(); });
+
+  window.addEventListener('online', function() {
+    S.isOnline = true;
+    updateConnUI();
+    syncPending();
+  });
+  window.addEventListener('offline', function() {
+    S.isOnline = false;
+    updateConnUI();
+  });
+});
+</script>
+</body>
+</html>
